@@ -499,6 +499,62 @@ class OutdatedTitleDescribeTests(unittest.TestCase):
         self.assertEqual(title.describe(), "A.gme: installed (unknown), catalog 2")
 
 
+def _gme_with_id(product_id: int, date: str = "20160219") -> bytes:
+    raw = bytearray(_synthetic_gme(date))
+    raw[0x14:0x18] = product_id.to_bytes(4, "little")
+    return bytes(raw)
+
+
+class ProductIdTests(unittest.TestCase):
+    CSV = (
+        "88,20160219,https://x/a/Wir%20spielen%20Schule.gme,Wir spielen Schule\n"
+        "247,20240306,https://x/a/Wir%20spielen%20Schule_RL.gme,Wir spielen Schule_RL\n"
+        "53,20170517,https://x/a/Spielfiguren_Zoo.gme,Spielfiguren_Zoo\n"
+        "53,20170517,https://x/a/Spielfiguren_Pferde.gme,Spielfiguren_Pferde\n"
+    )
+
+    def setUp(self) -> None:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.pen = Pen(mountpoint=self.root, source=None)
+        self.catalog = parse_catalog(self.CSV)
+
+    def _install(self, name: str, content: bytes) -> Path:
+        source = self.root.parent / f"{self.root.name}-source.gme"
+        source.write_bytes(content)
+        self.addCleanup(source.unlink)
+        with patch.object(pen_install, "download_product", return_value=source):
+            return pen.install_title(self.pen, self.catalog.by_name(name))
+
+    def test_header_id_is_read(self) -> None:
+        path = self.root / "a.gme"
+        path.write_bytes(_gme_with_id(88))
+        self.assertEqual(pen.read_gme_product_id(path), 88)
+        path.write_bytes(_synthetic_gme())
+        self.assertIsNone(pen.read_gme_product_id(path))
+        path.write_bytes(b"short")
+        self.assertIsNone(pen.read_gme_product_id(path))
+
+    def test_renamed_title_is_compared_with_its_own_edition(self) -> None:
+        (self.root / "Umbenannt.gme").write_bytes(_gme_with_id(247))
+        (outdated,) = pen.pen_summary(self.pen, self.catalog).outdated
+        self.assertEqual((outdated.file_name, outdated.catalog_version), ("Umbenannt.gme", "20240306"))
+
+    def test_install_replaces_a_renamed_copy(self) -> None:
+        (self.root / "Wir_spielen_Schule.gme").write_bytes(_gme_with_id(88, "20100101"))
+        new = _gme_with_id(88)
+        self.assertEqual(self._install("Wir spielen Schule", new).name, "Wir_spielen_Schule.gme")
+        self.assertEqual([p.name for p in self.root.iterdir()], ["Wir_spielen_Schule.gme"])
+        self.assertEqual((self.root / "Wir_spielen_Schule.gme").read_bytes(), new)
+
+    def test_install_never_replaces_another_title_with_the_same_id(self) -> None:
+        old = _gme_with_id(53)
+        (self.root / "Spielfiguren_Zoo.gme").write_bytes(old)
+        self.assertEqual(self._install("Spielfiguren_Pferde", _gme_with_id(53)).name, "Spielfiguren_Pferde.gme")
+        self.assertEqual((self.root / "Spielfiguren_Zoo.gme").read_bytes(), old)
+
+
 class PenSummaryTests(unittest.TestCase):
     def setUp(self) -> None:
         self.catalog = parse_catalog(FIXTURE_CSV)

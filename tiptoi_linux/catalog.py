@@ -9,7 +9,8 @@ import tempfile
 import time
 import urllib.parse
 import urllib.request
-from dataclasses import dataclass
+from collections import Counter
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from tiptoi_linux.net import https_opener
@@ -31,6 +32,10 @@ class Product:
     version: str
     url: str
     name: str
+    product_id: int | None = None
+    # WHY: a few series (quiz cards, figures, mini play worlds) use one id for several files, so the
+    # id alone doesn't identify those titles
+    shares_id: bool = False
 
 
 @dataclass(frozen=True)
@@ -72,6 +77,34 @@ def gme_file_name(product: Product) -> str:
     return f"{product.name}{GME_SUFFIX}"
 
 
+def _comparable_name(name: str) -> str:
+    return " ".join(name.replace("_", " ").split()).casefold()
+
+
+def is_same_title(product: Product, file_name: str, product_id: int | None) -> bool:
+    """Whether a .gme file with this name and header product id is the given catalog title.
+
+    The pen itself goes by the id, so a renamed file is still the same title. The name only decides
+    where the id is unknown or shared by several titles.
+    """
+    if product.product_id is None or product_id is None:
+        try:
+            return gme_file_name(product).casefold() == file_name.casefold()
+        except CatalogError:
+            return False  # an unsafe catalog name can't be a file on the pen
+    if product.product_id != product_id:
+        return False
+    if not product.shares_id:
+        return True
+    stem = file_name[: -len(GME_SUFFIX)] if file_name.lower().endswith(GME_SUFFIX) else file_name
+    return _comparable_name(product.name) == _comparable_name(stem)
+
+
+def _parse_product_id(value: str) -> int | None:
+    value = value.strip()
+    return int(value) if value.isascii() and value.isdigit() and int(value) > 0 else None
+
+
 def _fallback_name(url: str) -> str:
     basename = urllib.parse.unquote(url.rsplit("/", 1)[-1])
     if basename.lower().endswith(GME_SUFFIX):
@@ -94,16 +127,22 @@ def parse_catalog(text: str) -> Catalog:
     for row in item_rows:
         if len(row) != 4:
             continue
-        _series_id, version, url, file_name = row
+        raw_id, version, url, file_name = row
         if not url:
             continue
         if not url.lower().endswith(GME_SUFFIX):
             # excludes non-product rows (e.g. the OTA firmware .bin row)
             continue
         name = file_name if file_name else _fallback_name(url)
-        products.append(Product(version=version, url=url, name=name))
+        products.append(Product(version=version, url=url, name=name, product_id=_parse_product_id(raw_id)))
 
-    return Catalog(products=tuple(products))
+    id_counts = Counter(product.product_id for product in products)
+    return Catalog(
+        products=tuple(
+            replace(product, shares_id=product.product_id is not None and id_counts[product.product_id] > 1)
+            for product in products
+        )
+    )
 
 
 def cache_path() -> Path:

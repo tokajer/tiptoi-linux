@@ -5,14 +5,16 @@ from __future__ import annotations
 import os
 import shutil
 import stat
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from types import MappingProxyType
 from typing import NamedTuple
 
-from tiptoi_linux.catalog import GME_SUFFIX, Catalog, CatalogError, Product, gme_file_name
+from tiptoi_linux.catalog import GME_SUFFIX, Catalog, is_same_title
 from tiptoi_linux.i18n import _
 from tiptoi_linux.pen._base import Pen, PenError, disk_space, fsync_directory, require_mounted
-from tiptoi_linux.pen.gme import read_gme_version
+from tiptoi_linux.pen.gme import read_gme_product_id, read_gme_version
 from tiptoi_linux.pen.install import validate_title_name
 
 
@@ -130,24 +132,19 @@ def delete_title(pen: Pen, file_name: str) -> int:
     return freed
 
 
-def _products_by_file_name(catalog: Catalog) -> dict[str, Product]:
-    by_name: dict[str, Product] = {}
-    for product in catalog.products:
-        try:
-            by_name[gme_file_name(product).casefold()] = product
-        except CatalogError:
-            continue  # an unsafe catalog name can't be a file on the pen
-    return by_name
+def installed_product_ids(pen: Pen, installed: tuple[str, ...]) -> dict[str, int | None]:
+    return {file_name: read_gme_product_id(pen.mountpoint / file_name) for file_name in installed}
 
 
 def outdated_titles(
-    pen: Pen, catalog: Catalog, *, installed: tuple[str, ...] | None = None
+    pen: Pen, catalog: Catalog, *, product_ids: Mapping[str, int | None] | None = None
 ) -> list[OutdatedTitle]:
-    by_file_name = _products_by_file_name(catalog)
+    if product_ids is None:
+        product_ids = installed_product_ids(pen, installed_gme_files(pen))
 
     outdated: list[OutdatedTitle] = []
-    for file_name in installed if installed is not None else installed_gme_files(pen):
-        product = by_file_name.get(file_name.casefold())
+    for file_name, product_id in product_ids.items():
+        product = next((p for p in catalog.products if is_same_title(p, file_name, product_id)), None)
         if product is None:
             continue
         installed_version = read_gme_version(pen.mountpoint / file_name)
@@ -169,10 +166,14 @@ class PenSummary(NamedTuple):
     total: int
     installed: tuple[str, ...]
     outdated: list[OutdatedTitle]
+    product_ids: Mapping[str, int | None] = MappingProxyType({})
 
 
 def pen_summary(pen: Pen, catalog: Catalog | None) -> PenSummary:
     installed = installed_gme_files(pen)
-    outdated = outdated_titles(pen, catalog, installed=installed) if catalog is not None else []
+    product_ids = installed_product_ids(pen, installed)
+    outdated = outdated_titles(pen, catalog, product_ids=product_ids) if catalog is not None else []
     free, total = disk_space(pen)
-    return PenSummary(pen=pen, free=free, total=total, installed=installed, outdated=outdated)
+    return PenSummary(
+        pen=pen, free=free, total=total, installed=installed, outdated=outdated, product_ids=product_ids
+    )

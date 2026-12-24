@@ -124,6 +124,16 @@ class GuiTests(unittest.TestCase):
         other_index = self.model.index(other_row, Column.ON_PEN)
         self.assertEqual(self.model.data(other_index, Qt.ItemDataRole.DisplayRole), "")
 
+    def test_set_installed_recognises_a_renamed_title_by_its_id(self) -> None:
+        self.model.set_installed(["Renamed.gme"], {"Renamed.gme": 150})
+        marks = [self.model.data(self.model.index(row, Column.ON_PEN)) for row in range(5)]
+        self.assertEqual(marks, ["✓", "", "", "", ""])
+
+    def test_set_installed_tells_titles_with_a_shared_id_apart(self) -> None:
+        self.model.set_installed(["wissenquizzentiere.gme"], {"wissenquizzentiere.gme": 68})
+        marks = [self.model.data(self.model.index(row, Column.ON_PEN)) for row in range(5)]
+        self.assertEqual(marks, ["", "", "✓", "", ""])
+
     def test_set_installed_with_identical_set_is_a_no_op(self) -> None:
         product = self.catalog.products[0]
         file_name = gme_file_name(product)

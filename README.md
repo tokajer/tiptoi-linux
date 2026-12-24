@@ -10,6 +10,7 @@ the same everyday functions on Linux, both as a desktop app and on the command l
 - Copy titles onto the pen and verify them on the device afterwards
 - See which installed titles have a newer version
 - Delete titles and empty the pen's trash so the space is actually freed
+- Recognise titles on the pen by their product id, even if the file was renamed
 - Mount and unmount the pen safely
 
 > tiptoi-linux is not affiliated with or endorsed by Ravensburger. "tiptoi" is a trademark of

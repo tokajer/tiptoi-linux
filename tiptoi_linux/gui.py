@@ -5,13 +5,13 @@ from __future__ import annotations
 import functools
 import sys
 import traceback
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from enum import Enum, IntEnum, auto
 from pathlib import Path
 from typing import TypeVar
 
-from tiptoi_linux.catalog import Catalog, CatalogError, LoadedCatalog, Product, cache_path, gme_file_name, load_catalog
+from tiptoi_linux.catalog import Catalog, LoadedCatalog, Product, cache_path, is_same_title, load_catalog
 from tiptoi_linux.errors import TiptoiError
 from tiptoi_linux.i18n import _, ngettext
 from tiptoi_linux.pen import (
@@ -197,7 +197,8 @@ if _PYSIDE6_IMPORT_ERROR is None:
         def __init__(self, products: Sequence[Product] = (), parent: QObject | None = None) -> None:
             super().__init__(parent)
             self._products: tuple[Product, ...] = tuple(products)
-            self._installed: frozenset[str] = frozenset()
+            self._installed: dict[str, int | None] = {}  # case-folded file name -> product id
+            self._installed_products: frozenset[Product] = frozenset()
 
         def rowCount(self, parent: QModelIndex | QPersistentModelIndex = QModelIndex()) -> int:
             if parent.isValid():
@@ -256,6 +257,7 @@ if _PYSIDE6_IMPORT_ERROR is None:
                 return
             self.beginResetModel()
             self._products = new
+            self._match_installed()
             self.endResetModel()
 
         def product_at(self, row: int) -> Product | None:
@@ -263,11 +265,15 @@ if _PYSIDE6_IMPORT_ERROR is None:
                 return self._products[row]
             return None
 
-        def set_installed(self, file_names: Iterable[str]) -> None:
-            new = frozenset(name.casefold() for name in file_names)
+        def set_installed(
+            self, file_names: Iterable[str], product_ids: Mapping[str, int | None] | None = None
+        ) -> None:
+            ids = product_ids if product_ids is not None else {}
+            new = {name.casefold(): ids.get(name) for name in file_names}
             if new == self._installed:
                 return
             self._installed = new
+            self._match_installed()
             if not self._products:
                 return
             top_left = self.index(0, Column.ON_PEN)
@@ -283,11 +289,14 @@ if _PYSIDE6_IMPORT_ERROR is None:
             )
 
         def _is_installed(self, product: Product) -> bool:
-            try:
-                name = gme_file_name(product)
-            except CatalogError:
-                return False
-            return name.casefold() in self._installed
+            return product in self._installed_products
+
+        def _match_installed(self) -> None:
+            self._installed_products = frozenset(
+                product
+                for product in self._products
+                if any(is_same_title(product, name, id_) for name, id_ in self._installed.items())
+            )
 
     class TaskWorker(QObject):
         succeeded = Signal(object)
@@ -997,7 +1006,7 @@ if _PYSIDE6_IMPORT_ERROR is None:
         ) -> None:
             self._connection = Connected(summary.pen)
             self._pen_panel.show_summary(summary)
-            self._model.set_installed(summary.installed)
+            self._model.set_installed(summary.installed, summary.product_ids)
             self._update_action_buttons_enabled()
             self._update_connection_label()
             if announce:

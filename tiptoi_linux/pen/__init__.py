@@ -9,7 +9,7 @@ from tiptoi_linux.pen.detect import (
     pen_mount_alive,
     unmount_pen,
 )
-from tiptoi_linux.pen.gme import read_gme_version
+from tiptoi_linux.pen.gme import read_gme_product_id, read_gme_version
 from tiptoi_linux.pen.install import Phase, PhaseProgress, install_file, install_title
 from tiptoi_linux.pen.library import (
     OutdatedTitle,
@@ -43,6 +43,7 @@ __all__ = [
     "outdated_titles",
     "pen_mount_alive",
     "pen_summary",
+    "read_gme_product_id",
     "read_gme_version",
     "unmount_pen",
 ]

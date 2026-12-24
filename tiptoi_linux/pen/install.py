@@ -10,10 +10,11 @@ from enum import StrEnum
 from pathlib import Path
 from typing import BinaryIO
 
-from tiptoi_linux.catalog import GME_SUFFIX, Product, gme_file_name, is_safe_file_name
+from tiptoi_linux.catalog import GME_SUFFIX, Product, gme_file_name, is_safe_file_name, is_same_title
 from tiptoi_linux.download import download_product
 from tiptoi_linux.i18n import _
 from tiptoi_linux.pen._base import PROTECTED_NAMES, Pen, PenError, disk_space, fsync_directory, require_mounted
+from tiptoi_linux.pen.gme import read_gme_product_id
 from tiptoi_linux.streams import Progress, pump
 
 
@@ -227,6 +228,29 @@ def install_file(
     return destination
 
 
+def _file_name_on_pen(pen: Pen, product: Product) -> str:
+    """The name to install under: that of the copy already on the pen, else the catalog's."""
+    catalog_name = gme_file_name(product)
+    try:
+        names = sorted(
+            entry.name
+            for entry in os.scandir(pen.mountpoint)
+            if entry.name.lower().endswith(GME_SUFFIX) and entry.is_file(follow_symlinks=False)
+        )
+    except OSError as exc:
+        raise PenError(
+            _("cannot read pen mountpoint {path}: {error}").format(path=pen.mountpoint, error=exc)
+        ) from exc
+    if any(name.casefold() == catalog_name.casefold() for name in names):
+        return catalog_name
+    for name in names:
+        # WHY: writing a renamed title a second time under the catalog's name would leave two files
+        # with one product id on the pen, wasting space and leaving open which one the pen plays
+        if is_same_title(product, name, read_gme_product_id(pen.mountpoint / name)):
+            return name
+    return catalog_name
+
+
 def install_title(
     pen: Pen,
     product: Product,
@@ -235,4 +259,4 @@ def install_title(
     progress: PhaseProgress | None = None,
 ) -> Path:
     source = download_product(product, progress=_phased(progress, Phase.DOWNLOAD))
-    return install_file(pen, source, file_name=gme_file_name(product), dry_run=dry_run, progress=progress)
+    return install_file(pen, source, file_name=_file_name_on_pen(pen, product), dry_run=dry_run, progress=progress)
